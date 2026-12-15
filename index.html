@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мой Filmbox</title>
+  <script id="tg-sdk"></script>
+  <script>
+    document.getElementById('tg-sdk').src = 'https://' + 'telegram.org/js/telegram-web-app.js';
+  </script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--tg-theme-bg-color, #121212);
+      color: var(--tg-theme-text-color, #ffffff);
+      margin: 0; padding: 16px;
+    }
+    .tabs { display: flex; gap: 10px; margin-bottom: 16px; }
+    .tab {
+      flex: 1; padding: 10px; border: none; border-radius: 8px;
+      background: var(--tg-theme-secondary-bg-color, #222);
+      color: var(--tg-theme-text-color, #fff); font-weight: bold; cursor: pointer;
+    }
+    .tab.active { background: var(--tg-theme-button-color, #3390ec); color: var(--tg-theme-button-text-color, #fff); }
+    input {
+      width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px;
+      border: 1px solid #444; background: var(--tg-theme-secondary-bg-color, #222);
+      color: var(--tg-theme-text-color, #fff); font-size: 16px; margin-bottom: 16px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .card {
+      background: var(--tg-theme-secondary-bg-color, #1e1e1e);
+      border-radius: 10px; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .card img { width: 100%; height: 220px; object-fit: cover; }
+    .card-body { padding: 8px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    .title { font-size: 14px; font-weight: bold; margin-bottom: 4px; }
+    .meta { font-size: 12px; opacity: 0.7; margin-bottom: 8px; }
+    .btn {
+      width: 100%; padding: 8px; border: none; border-radius: 6px;
+      background: var(--tg-theme-button-color, #3390ec); color: #fff; font-size: 12px; cursor: pointer;
+    }
+    .btn.saved { background: #2e7d32; }
+  </style>
+</head>
+<body>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('search', this)">Поиск</button>
+    <button class="tab" onclick="switchTab('saved', this)">Мое (<span id="count">0</span>)</button>
+  </div>
+
+  <div id="search-view">
+    <input type="text" id="query" placeholder="Введите название фильма..." oninput="debouncedSearch()">
+    <div id="results" class="grid"></div>
+  </div>
+
+  <div id="saved-view" style="display:none;">
+    <div id="saved-list" class="grid"></div>
+  </div>
+
+  <script>
+    const API_KEY = '2ed38a59-4744-4f19-b6d1-d2535db05b75';
+    const API_URL = 'https://' + 'kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword=';
+    
+    let savedMovies = {};
+    let timeout = null;
+
+    window.onload = () => {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (tg) {
+        tg.ready();
+        tg.expand();
+        tg.CloudStorage.getItem('my_movies', (err, value) => {
+          if (!err && value) {
+            try { savedMovies = JSON.parse(value); } catch (e) {}
+          }
+          updateCount();
+        });
+      }
+    };
+
+    function saveToCloud() {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (tg) {
+        tg.CloudStorage.setItem('my_movies', JSON.stringify(savedMovies));
+      }
+      updateCount();
+    }
+
+    function updateCount() {
+      document.getElementById('count').innerText = Object.keys(savedMovies).length;
+    }
+
+    function switchTab(tab, el) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      el.classList.add('active');
+      document.getElementById('search-view').style.display = tab === 'search' ? 'block' : 'none';
+      document.getElementById('saved-view').style.display = tab === 'saved' ? 'block' : 'none';
+      if (tab === 'saved') renderSaved();
+    }
+
+    function debouncedSearch() {
+      clearTimeout(timeout);
+      timeout = setTimeout(searchMovies, 500);
+    }
+
+    async function searchMovies() {
+      const q = document.getElementById('query').value.trim();
+      if (!q) return;
+      const res = await fetch(API_URL + encodeURIComponent(q), {
+        headers: { 'X-API-KEY': API_KEY, 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      renderCards(data.films || [], 'results');
+    }
+
+    function toggleSave(movie) {
+      if (savedMovies[movie.filmId]) {
+        delete savedMovies[movie.filmId];
+      } else {
+        savedMovies[movie.filmId] = movie;
+      }
+      saveToCloud();
+      renderSaved();
+      searchMovies();
+    }
+
+    function renderSaved() {
+      renderCards(Object.values(savedMovies), 'saved-list');
+    }
+
+    function renderCards(list, containerId) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = '';
+      list.forEach(m => {
+        const isSaved = !!savedMovies[m.filmId];
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <img src="${m.posterUrlPreview}" alt="">
+          <div class="card-body">
+            <div>
+              <div class="title">${m.nameRu || m.nameEn}</div>
+              <div class="meta">${m.year || ''} • ★ ${m.rating || '—'}</div>
+            </div>
+            <button class="btn ${isSaved ? 'saved' : ''}">${isSaved ? '✓ В списке' : '+ Буду смотреть'}</button>
+          </div>
+        `;
+        card.querySelector('button').onclick = () => toggleSave({
+          filmId: m.filmId, nameRu: m.nameRu, nameEn: m.nameEn,
+          year: m.year, rating: m.rating, posterUrlPreview: m.posterUrlPreview
+        });
+        container.appendChild(card);
+      });
+    }
+  </script>
+</body>
+</html>
